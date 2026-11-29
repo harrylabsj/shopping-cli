@@ -975,10 +975,13 @@ def get_product(db_path: str | Path, sku: str, payload: dict[str, Any] | None = 
         if owner and owner == str(product.get("merchant_id") or ""):
             return {"ok": True, "product": catalog_views.merchant_product_summary(product)}
         paused = conn.execute(
-            "select coalesce(listing_paused, 0) as listing_paused from products where sku=?",
+            "select coalesce(listing_paused, 0) as listing_paused,"
+            " coalesce(active, 1) as active from products where sku=?",
             (sku,),
         ).fetchone()
-        if paused is not None and bool(paused["listing_paused"]):
+        # 匿名读对「暂停销售」与「active=0（撤回信号）」同口径 404——与
+        # listing projection 端点一致，未发布商品不得经本端点漏给匿名调用者。
+        if paused is not None and (bool(paused["listing_paused"]) or not bool(paused["active"])):
             raise NotFoundError(f"Unknown product SKU: {sku}")
         return {"ok": True, "product": catalog_views.public_product_summary(product)}
 

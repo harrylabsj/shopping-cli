@@ -483,6 +483,41 @@ class P2RegressionTest(unittest.TestCase):
                 status, search = handle_request(db_file, "GET", "/search/products", auth, {"query": "longjing"})
                 self.assertEqual(search["results"][0]["handoff_destination"], "https://shop.example/checkout/tea-a")
 
+    def test_public_get_product_hides_withdrawn_active_zero_products(self):
+        """审查 P2-4（kiwi 问答路径）：active=0（撤回信号）与 listing_paused 同口径，
+        匿名 GET /products/{sku} 返回 404；所属商户本人读仍可见。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            db_file = Path(tmp) / "shopping.sqlite"
+            with patch.dict(os.environ, {"SHOPPING_ADMIN_TOKEN": "admin-secret"}, clear=False):
+                _status, merchant = handle_request(
+                    db_file, "POST", "/merchants", {"id": "seller-b", "name": "Tea", "admin_token": "admin-secret"}
+                )
+                token = merchant["merchant_token"]
+                status, _created = handle_request(
+                    db_file,
+                    "POST",
+                    "/products",
+                    {
+                        "merchant_id": "seller-b",
+                        "sku": "tea-w",
+                        "title": "Longjing",
+                        "price": 88,
+                        "stock": 5,
+                        "merchant_token": token,
+                    },
+                )
+                self.assertEqual(status, 200)
+                status, _shown = handle_request(db_file, "GET", "/products/tea-w")
+                self.assertEqual(status, 200)
+                with open_connection(db_file) as conn:
+                    conn.execute("update products set active=0 where sku='tea-w'")
+                    conn.commit()
+                status, _gone = handle_request(db_file, "GET", "/products/tea-w")
+                self.assertEqual(status, 404)
+                status, owner_view = handle_request(db_file, "GET", "/products/tea-w", {"_auth_token": token})
+                self.assertEqual(status, 200)
+                self.assertEqual(owner_view["product"]["sku"], "tea-w")
+
     def test_listing_projection_api_strips_handoff_destination_unless_owner(self):
         """审查 P2-B：匿名 listing-projection 出口剥离 handoff_destination；
         所属商户本人持 token 保留（kiwi merchant agent 发布/成交取数路径）。
